@@ -5,7 +5,7 @@ A POSIX-compliant shell script for performing incremental backups using rsync wi
 ## Synopsis
 
 ```sh
-do_backup [-r REPO] SOURCE
+do_backup [-h] [-n] -r REPO SOURCE
 ```
 
 ## Description
@@ -14,6 +14,8 @@ do_backup [-r REPO] SOURCE
 
 ## Options
 
+- `-h` - Show help message
+- `-n` - Dry-run mode (perform backup but don't delete old snapshots)
 - `-r REPO` - Specify backup repository location (local path or SSH URL)
 - `SOURCE` - Directory to back up
 
@@ -58,10 +60,11 @@ do_backup -r /mnt/backup/repo /home/user/documents
 do_backup -r ssh://user@backup.example.com:/backups/repo /home/user/documents
 
 # Using custom SSH port
-do_backup -r ssh://user@backup.example.com:2222//backups/repo /home/user/documents
-```
+do_backup -r ssh://user@backup.example.com:2222:/backups/repo /home/user/documents
 
-Note: Use a double slash (`//`) before the repository path when specifying a custom port to indicate an absolute path.
+# Dry-run mode (test without deleting old backups)
+do_backup -n -r ssh://user@backup.example.com:/backups/repo /home/user/documents
+```
 
 #### SSH Configuration
 

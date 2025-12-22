@@ -17,82 +17,141 @@
 # You should have received a copy of the GNU General Public License
 # along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
+set -e
+
 readonly progname="${0##*/}"
 
 main() {
   local has_arg_r=0
+  local dry_run="false"
 
-	while getopts h:r: arg; do
-		case "${arg}" in
-            h)
-                usage
-                ;;
-            r)
-                local repo_spec="${OPTARG}"
-                has_arg_r=1
-                ;;
-            ?)
-                usage
-                ;;
-        esac
-	done
+  while getopts hnr: arg; do
+    case "${arg}" in
+      h)
+        usage 0
+        ;;
+      n)
+        dry_run="true"
+        ;;
+      r)
+        local repo_spec="${OPTARG}"
+        has_arg_r=1
+        ;;
+      ?)
+        usage 1
+        ;;
+    esac
+  done
   shift $((OPTIND - 1))
 
   if [ "${has_arg_r}" -eq 0 ]; then
-    printf "%s: You must specify the repository\n" "${0}"
-    usage
+    printf "%s: You must specify the repository\n" "${progname}" >&2
+    usage 1
   fi
 
   case "${#}" in
     0)
-      printf "%s: You must specify the source directory\n" "${0}"
-      usage
+      printf "%s: You must specify the source directory\n" "${progname}" >&2
+      usage 1
       ;;
     1)
       local src="${1}"; shift
       ;;
     *)
-      usage
+      usage 1
       ;;
   esac
 
-  local dry_run="true"
-  if [ "${repo_spec#*ssh://}" != "${repo_spec}" ]; then
-    local user_at_host=$(echo "${repo_spec}" | awk -F':' '{ print $2 }' | sed -e s#//##)
-    local p=$(echo "${repo_spec}" | awk -F':' '{ print $3 }' | sed -e s#/.*##)
-    local port="${p:-22}"
-    local repo=$(echo "${repo_spec}" | awk -F':' '{ print $3 }' | sed -e s#[0-9]*##)
+  # Verify source directory exists and is readable
+  if [ ! -d "${src}" ]; then
+    printf "%s: Source directory does not exist: %s\n" "${progname}" "${src}" >&2
+    exit 1
+  fi
 
-	  init_ssh "${user_at_host}" "${port}" "${repo}"
+  if [ ! -r "${src}" ]; then
+    printf "%s: Source directory is not readable: %s\n" "${progname}" "${src}" >&2
+    exit 1
+  fi
+
+  # Verify rsync is available
+  if ! command -v rsync >/dev/null 2>&1; then
+    printf "%s: rsync is not installed\n" "${progname}" >&2
+    printf "%s: Install rsync: apt-get install rsync (Debian/Ubuntu) or brew install rsync (macOS)\n" "${progname}" >&2
+    exit 1
+  fi
+
+  if [ "${repo_spec#*ssh://}" != "${repo_spec}" ]; then
+    # Verify ssh is available
+    if ! command -v ssh >/dev/null 2>&1; then
+      printf "%s: ssh is not installed\n" "${progname}" >&2
+      printf "%s: Install openssh: apt-get install openssh-client (Debian/Ubuntu) or brew install openssh (macOS)\n" "${progname}" >&2
+      exit 1
+    fi
+
+    # Parse SSH URL: ssh://user@host[:port]:/path
+    # Remove ssh:// prefix
+    local ssh_part="${repo_spec#ssh://}"
+
+    # Extract user@host part (before first colon or slash)
+    local user_at_host=$(echo "${ssh_part}" | sed -n 's#^\([^/:]*\).*#\1#p')
+
+    # Extract everything after user@host
+    local remainder="${ssh_part#${user_at_host}}"
+
+    # Check if port is specified (starts with :number)
+    if echo "${remainder}" | grep -q '^:[0-9]\+:'; then
+      local port=$(echo "${remainder}" | sed -n 's#^:\([0-9]*\):.*#\1#p')
+      local repo=$(echo "${remainder}" | sed -n 's#^:[0-9]*:\(.*\)#\1#p')
+    else
+      local port="22"
+      local repo="${remainder#:}"
+    fi
+
+    # Validate parsed components
+    if [ -z "${user_at_host}" ] || [ -z "${repo}" ]; then
+      printf "%s: Invalid SSH repository format: %s\n" "${progname}" "${repo_spec}" >&2
+      printf "%s: Expected format: ssh://user@host[:port]:/path\n" "${progname}" >&2
+      printf "%s: Example: ssh://user@backup.example.com:/backups/repo\n" "${progname}" >&2
+      printf "%s: Example with port: ssh://user@backup.example.com:2222:/backups/repo\n" "${progname}" >&2
+      exit 1
+    fi
+
+    init_ssh "${user_at_host}" "${port}" "${repo}"
     backup_ssh "${src}" "${user_at_host}" "${port}" "${repo}"
     cleanup_ssh "${user_at_host}" "${port}" "${repo}" "${dry_run}"
   else
-	  init_local "${repo_spec}"
+    init_local "${repo_spec}"
     backup_local "${src}" "${repo_spec}"
     cleanup_local "${repo_spec}" "${dry_run}"
   fi
 
-	exit 0
+  exit 0
 }
 
 usage() {
-	printf "usage: %s [-h] [-p port] -r repository source\n" "${progname}"
-	exit 1
+  local exit_code="${1:-1}"
+  printf "usage: %s [-h] [-n] -r repository source\n" "${progname}"
+  printf "  -h  Show this help message\n"
+  printf "  -n  Dry-run mode (don't delete old backups)\n"
+  printf "  -r  Specify backup repository (local path or ssh://user@host[:port]:/path)\n"
+  exit "${exit_code}"
 }
 
 log() {
-	local message="${1}"; shift
+  local message="${1}"; shift
 
   echo "${progname}: ${message}"
-	/usr/bin/logger -t "${progname}" "${message}"
+  if command -v logger >/dev/null 2>&1; then
+    logger -t "${progname}" "${message}"
+  fi
 }
 
 init_local() {
-	local repo="${1}"; shift
+  local repo="${1}"; shift
 
-	if [ ! -d "${repo}" ]; then
-		mkdir -p "${repo}"
-	fi
+  if [ ! -d "${repo}" ]; then
+    mkdir -p "${repo}"
+  fi
 }
 
 init_ssh() {
@@ -100,44 +159,50 @@ init_ssh() {
   local port="${1}"; shift
   local repo="${1}"; shift
 
-  if ssh -p "${port}" "${user_at_host}" "[ ! -d ${repo} ]"; then
-    ssh -p "${port}" "${user_at_host}" mkdir -p "${repo}"
-	  log "Repository initialized ..."
+  if ssh -p "${port}" "${user_at_host}" "[ ! -d \"${repo}\" ]"; then
+    ssh -p "${port}" "${user_at_host}" "mkdir -p \"${repo}\""
+    log "Repository initialized ..."
   fi
 }
 
 backup_local() {
-	local src="${1}"; shift
-	local repo="${1}"; shift
+  local src="${1}"; shift
+  local repo="${1}"; shift
 
-	local rsync_cmd=$(which rsync)
-	local last="${repo}"/last
-	local snap="${repo}/snapshot-$(date +%Y%m%d-%H%M%S)"
+  local rsync_cmd=$(command -v rsync)
+  local last="${repo}"/last
+  local snap="${repo}/snapshot-$(date +%Y%m%d-%H%M%S)"
 
-	log "Backup started ..."
-	"${rsync_cmd}" -aHS --link-dest="${last}" --delete --inplace --numeric-ids \
-		--relative --quiet "${src}" "${snap}"
-	rm -f "${last}"
-	ln -s "${snap}" "${last}"
-	log "Backup completed."
+  log "Backup started ..."
+  if ! "${rsync_cmd}" -aHS --link-dest="${last}" --delete --inplace --numeric-ids \
+    --relative --quiet "${src}" "${snap}"; then
+    log "ERROR: Backup failed"
+    exit 1
+  fi
+  rm -f "${last}"
+  ln -s "${snap}" "${last}"
+  log "Backup completed."
 }
 
 backup_ssh() {
-	local src="${1}"; shift
+  local src="${1}"; shift
   local user_at_host="${1}"; shift
   local port="${1}"; shift
   local repo="${1}"; shift
 
-	local rsync_cmd=$(which rsync)
-	local last="${repo}"/last
-	local snap="${repo}/snapshot--$(date +%Y-%m-%d--%H%M%S)"
+  local rsync_cmd=$(command -v rsync)
+  local last="${repo}"/last
+  local snap="${repo}/snapshot-$(date +%Y%m%d-%H%M%S)"
 
-	log "Backup started ..."
-	"${rsync_cmd}" -aHS --link-dest="${last}" --delete --inplace --numeric-ids \
-		--relative --quiet -e "ssh -p ${port}" "${src}" "${user_at_host}":"${snap}"
-  ssh -p "${port}" "${user_at_host}" rm -f "${last}"
-	ssh -p "${port}" "${user_at_host}" ln -s "${snap}" "${last}"
-	log "Backup completed."
+  log "Backup started ..."
+  if ! "${rsync_cmd}" -aHS --link-dest="${last}" --delete --inplace --numeric-ids \
+    --relative --quiet -e "ssh -p ${port}" "${src}" "${user_at_host}":"${snap}"; then
+    log "ERROR: Backup failed"
+    exit 1
+  fi
+  ssh -p "${port}" "${user_at_host}" "rm -f \"${last}\""
+  ssh -p "${port}" "${user_at_host}" "ln -s \"${snap}\" \"${last}\""
+  log "Backup completed."
 }
 
 # Calculate the Julian day for date comparison
@@ -182,6 +247,7 @@ keep() {
     return
   fi
 
+  set -- $date_part
   year=${1}
   month=${2}
   day=${3}
@@ -220,24 +286,26 @@ keep() {
 }
 
 cleanup_local() {
-	local repo="${1}"; shift
+  local repo="${1}"; shift
   local dry_run="${1:-true}"; shift
 
   local deleted=0
   local kept=0
 
-  for snap_path in "${repo}"/*; do
+  for snap_path in "${repo}"/snapshot-*; do
+    # Skip if no snapshots match the pattern
+    [ -e "${snap_path}" ] || continue
     local snap=$(basename "${snap_path}")
 
-    if [ "$(keep ${snap})" = "true" ]; then
+    if [ "$(keep "${snap}")" = "true" ]; then
       log "Keeping ${snap} ..."
       kept=$(( kept + 1 ))
     else
       if [ "${dry_run}" = "true" ]; then
-          log "Would delete ${snap}"
+        log "Would delete ${snap}"
       else
-          log "Deleting ${snap} ..."
-          rm -rf "${snap_path}"
+        log "Deleting ${snap} ..."
+        rm -rf "${snap_path}"
       fi
       deleted=$(( deleted + 1 ))
     fi
@@ -248,16 +316,15 @@ cleanup_local() {
 cleanup_ssh() {
   local user_at_host="${1}"; shift
   local port="${1}"; shift
-	local repo="${1}"; shift
+  local repo="${1}"; shift
   local dry_run="${1:-true}"; shift
 
   local deleted=0
   local kept=0
 
-  for snap_path in $(ssh -p "${port}" "${user_at_host}" ls "${repo}"); do
-    local snap=$(basename "${snap_path}")
-
-    if [ "$(keep ${snap})" = "true" ]; then
+  # List only snapshot-* directories, filter out symlinks and other files
+  for snap in $(ssh -p "${port}" "${user_at_host}" "find \"${repo}\" -maxdepth 1 -type d -name 'snapshot-*' -exec basename {} \;"); do
+    if [ "$(keep "${snap}")" = "true" ]; then
       log "Keeping ${snap} ..."
       kept=$(( kept + 1 ))
     else
@@ -265,7 +332,7 @@ cleanup_ssh() {
         log "Would delete ${snap}"
       else
         log "Deleting ${snap} ..."
-        ssh -p "${port}" "${user_at_host}" rm -rf "${snap_path}"
+        ssh -p "${port}" "${user_at_host}" "rm -rf \"${repo}/${snap}\""
       fi
       deleted=$(( deleted + 1 ))
     fi
