@@ -239,8 +239,9 @@ day_of_week() {
 keep() {
   local snap=${1}; shift
 
-  # Extract date from filename (assumes format: *YYYY-MM-DD* or *YYYYMMDD*)
-  date_part=$(echo "${snap}" | sed -n 's/.*\([0-9]\{4\}\)-\?\([0-9]\{2\}\)-\?\([0-9]\{2\}\).*/\1 \2 \3/p')
+  # Extract date from filename (expects snapshot-YYYYMMDD-... or snapshot-YYYY-MM-DD-...)
+  # Anchor to snapshot- to avoid matching the time portion.
+  date_part=$(echo "${snap}" | sed -n 's/^snapshot-\([0-9]\{4\}\)-\?\([0-9]\{2\}\)-\?\([0-9]\{2\}\).*/\1 \2 \3/p')
 
   if [ -z "$date_part" ]; then
     echo "true"
