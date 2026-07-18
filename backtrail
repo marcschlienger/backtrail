@@ -1,6 +1,6 @@
 #!/bin/sh
 
-# do_backup --- Perform incremental backups using rsync.
+# backtrail --- Perform incremental backups using rsync.
 
 # Copyright (C) 2023-2025 Marc Schlienger <marc.schlienger@posteo.de>
 #
