@@ -50,7 +50,7 @@ repo/
 
 ```sh
 # Backup to local repository
-do_backup -r /mnt/backup/repo /home/user/documents
+backtrail -r /mnt/backup/repo /home/user/documents
 ```
 
 ### Remote Backup via SSH
