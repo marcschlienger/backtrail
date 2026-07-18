@@ -1,16 +1,16 @@
-# do_backup
+# backtrail
 
 A POSIX-compliant shell script for performing incremental backups using rsync with support for both local and remote repositories.
 
 ## Synopsis
 
 ```sh
-do_backup [-h] [-n] -r REPO SOURCE
+backtrail [-h] [-n] -r REPO SOURCE
 ```
 
 ## Description
 
-`do_backup` creates incremental backups by leveraging rsync's hard-linking capabilities. Each backup is stored in a timestamped directory, while unchanged files are hard-linked to previous versions, saving disk space while maintaining separate snapshots.
+`backtrail` creates incremental backups by leveraging rsync's hard-linking capabilities. Each backup is stored in a timestamped directory, while unchanged files are hard-linked to previous versions, saving disk space while maintaining separate snapshots.
 
 ## Options
 
@@ -57,13 +57,13 @@ do_backup -r /mnt/backup/repo /home/user/documents
 
 ```sh
 # Using default SSH port (22)
-do_backup -r ssh://user@backup.example.com:/backups/repo /home/user/documents
+backtrail -r ssh://user@backup.example.com:/backups/repo /home/user/documents
 
 # Using custom SSH port
-do_backup -r ssh://user@backup.example.com:2222:/backups/repo /home/user/documents
+backtrail -r ssh://user@backup.example.com:2222:/backups/repo /home/user/documents
 
 # Dry-run mode (test without deleting old backups)
-do_backup -n -r ssh://user@backup.example.com:/backups/repo /home/user/documents
+backtrail -n -r ssh://user@backup.example.com:/backups/repo /home/user/documents
 ```
 
 #### SSH Configuration
